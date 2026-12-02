@@ -320,6 +320,27 @@ serve(async (req) => {
     if ((activeLoans || []).length > 1) return accepted;
     const loan = activeLoans?.[0] || null;
 
+    // An ID number identifies the client, but it does not tell us whether a
+    // fee-sized payment is a fee or an instalment. Keep ambiguous amounts in
+    // Suspense for staff to choose; never reduce a loan on a guess.
+    if (autoConfirm && [200, 500, 700].includes(amount)) {
+      const { data: openFees, error: openFeesError } = await supabase
+        .from("nyilora_charges")
+        .select("id")
+        .eq("business_id", businessId)
+        .eq("client_id", client.id)
+        .in("charge_type", ["registration_fee", "processing_fee"])
+        .in("status", ["pending", "partially_paid"])
+        .limit(1);
+      if (openFeesError) throw openFeesError;
+      if (openFees?.length) {
+        await supabase.from("mpesa_callback_queue")
+          .update({ review_reason: "Possible registration or processing fee; choose fees or loan repayment in Suspense" })
+          .eq("id", queueId);
+        return accepted;
+      }
+    }
+
     if (!loan) {
       const { data: pendingCharge } = await supabase
         .from("nyilora_charges")

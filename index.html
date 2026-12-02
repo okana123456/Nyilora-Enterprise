@@ -6204,7 +6204,7 @@ async function renderSuspense(){
           <div><div style="font-size:10px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px">Unmatched Payments</div><div style="font-size:22px;font-weight:800;color:var(--accent-yellow)">${queue.length+pendingManualSuspense.length}</div></div>
           <div><div style="font-size:10px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px">Total Suspense Amount</div><div style="font-size:22px;font-weight:800;color:var(--accent-yellow)">${fmtMoney(totalSuspense)}</div></div>
         </div>
-        <p style="font-size:11px;color:var(--text-secondary);margin-top:6px">${canManage?'These are M-Pesa payments received that could not be automatically matched to a loan account. Match each payment to the correct client loan below.':'These are payments waiting for authorized finance staff to review and match. Your account can view these records but cannot change them.'}</p>
+        <p style="font-size:11px;color:var(--text-secondary);margin-top:6px">${canManage?'For each payment, choose Loan Repayment or Registration / Processing Fee. Fee matching can split KES 700 across KES 200 registration and KES 500 processing without reducing the loan balance.':'These are payments waiting for authorized finance staff to review and match. Your account can view these records but cannot change them.'}</p>
       </div>
 
       <h3 class="dash-h3">Unmatched M-Pesa (Daraja Queue)</h3>
@@ -6221,7 +6221,8 @@ async function renderSuspense(){
                 <td>${escapeHtml(q.bill_ref_number||'-')}${q.loan_id?'<br><span class="badge badge-blue">Suggested loan found</span>':''}</td>
                 <td><strong style="color:var(--accent-green)">${fmtMoney(q.trans_amount)}</strong></td>
                 ${canManage?`<td style="display:flex;gap:4px;flex-wrap:wrap">
-                  <button class="btn btn-success btn-sm" onclick="openSuspenseMatchModal('${q.id}','mpesa',${q.trans_amount},'${q.trans_id||''}','${q.loan_id||''}')">Match to Loan</button>
+                  <button class="btn btn-success btn-sm" onclick="openSuspenseMatchModal('${q.id}','mpesa',${q.trans_amount},'${q.trans_id||''}','${q.loan_id||''}')">Loan Repayment</button>
+                  <button class="btn btn-outline btn-sm" onclick="openSuspenseFeeModal('${q.id}','mpesa',${q.trans_amount},'${q.trans_id||''}')">Registration / Processing Fee</button>
                   <button class="btn btn-outline btn-sm" onclick="dismissMpesaPayment('${q.id}')">Dismiss</button>
                 </td>`:'<td><span class="badge badge-blue">View only</span></td>'}
               </tr>`).join(''):`<tr><td colspan="${canManage?7:6}"><div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px">No unmatched M-Pesa payments</div></td></tr>`}
@@ -6242,7 +6243,7 @@ async function renderSuspense(){
                 <td>${r.payer_name||'-'} · ${r.payer_phone||'-'} · Acct: ${r.account_number||'-'}</td>
                 <td><strong style="color:var(--accent-green)">${fmtMoney(r.amount)}</strong></td>
                 <td>${!r.resolved?'<span class="badge badge-yellow">Pending</span>':'<span class="badge badge-green">Matched</span>'}</td>
-                <td>${canManage?(!r.resolved?`<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-success btn-sm" onclick="openSuspenseMatchModal('${r.id}','unmatched',${r.amount},'${r.mpesa_reference||r.invoice_id||''}')">Match</button><button class="btn btn-outline btn-sm" onclick="dismissManualSuspense('${r.id}')">Dismiss</button></div>`:'<span style="font-size:11px;color:var(--text-secondary)">Done</span>'):'<span class="badge badge-blue">View only</span>'}</td>
+                <td>${canManage?(!r.resolved?`<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn btn-success btn-sm" onclick="openSuspenseMatchModal('${r.id}','unmatched',${r.amount},'${r.mpesa_reference||r.invoice_id||''}')">Loan Repayment</button><button class="btn btn-outline btn-sm" onclick="openSuspenseFeeModal('${r.id}','unmatched',${r.amount},'${r.mpesa_reference||r.invoice_id||''}')">Registration / Processing Fee</button><button class="btn btn-outline btn-sm" onclick="dismissManualSuspense('${r.id}')">Dismiss</button></div>`:'<span style="font-size:11px;color:var(--text-secondary)">Done</span>'):'<span class="badge badge-blue">View only</span>'}</td>
               </tr>`).join(''):`<tr><td colspan="${canManage?7:6}"><div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px">No manual suspense entries waiting to be matched</div></td></tr>`}
           </tbody>
         </table>
@@ -6366,6 +6367,134 @@ async function dismissManualSuspense(entryId){
     toast(result.dismissed_rows?'Suspense amount dismissed':'Suspense amount was already dismissed','info');
     await renderSuspense();
   }catch(e){toast(e.message,'error');}
+}
+
+let suspenseFeeState=null;
+let suspenseFeeSearchSequence=0;
+
+function openSuspenseFeeModal(entryId,entryType,amount,ref){
+  if(!requireSuspenseManage())return;
+  suspenseFeeState={entryId,entryType,amount:Number(amount),ref,charges:[]};
+  openModal(`
+    <h2>Match Suspense Payment to Fees</h2>
+    <p style="margin-bottom:12px">Reference <strong>${escapeHtml(ref||'')}</strong> · KES <strong>${fmtMoney(amount)}</strong></p>
+    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">Choose the client and divide the full payment between their open registration and processing fees. This does not reduce any loan balance.</p>
+    <div class="form-group"><label>Find client by name, phone or ID number</label>
+      <input class="input" id="suspFeeClientSearch" placeholder="Type at least 2 characters" oninput="searchSuspenseFeeClients(this.value)">
+      <select class="select" id="suspFeeClient" size="5" style="height:115px;margin-top:6px" onchange="loadSuspenseFeeCharges(this.value)"></select>
+    </div>
+    <div id="suspFeeCharges" style="margin:12px 0;font-size:12px;color:var(--text-secondary)">Select a client to see open fees.</div>
+    ${entryType==='unmatched'?`<div class="form-group"><label>Payment method</label><select class="select" id="suspFeeMethod"><option value="mpesa">M-Pesa</option><option value="cash">Cash</option><option value="bank">Bank</option></select></div>`:''}
+    <div id="suspFeePreview" style="font-size:12px;margin-bottom:12px"></div>
+    <div class="modal-actions"><button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="suspFeeSubmit" onclick="confirmSuspenseFeeMatch()" disabled>Confirm Fee Match</button></div>
+  `);
+}
+
+async function searchSuspenseFeeClients(raw){
+  const seq=++suspenseFeeSearchSequence;
+  const q=(raw||'').trim().replace(/[^a-zA-Z0-9\s-]/g,'');
+  const sel=document.getElementById('suspFeeClient');
+  if(!sel)return;
+  if(q.length<2){sel.innerHTML='';return;}
+  const{data,error}=await sb('loan_clients').select('id,full_name,phone,id_number')
+    .eq('business_id',currentUser.business_id)
+    .or(`full_name.ilike.%${q}%,phone.ilike.%${q}%,id_number.ilike.%${q}%`)
+    .order('full_name').limit(30);
+  if(seq!==suspenseFeeSearchSequence||!document.getElementById('suspFeeClient'))return;
+  if(error){toast(error.message,'error');return;}
+  sel.innerHTML=(data||[]).map(c=>`<option value="${c.id}">${escapeHtml(c.full_name||'?')} · ${escapeHtml(c.phone||'')} · ID ${escapeHtml(c.id_number||'')}</option>`).join('');
+  if(!data?.length)sel.innerHTML='<option disabled>No matching clients</option>';
+  document.getElementById('suspFeeCharges').textContent='Select the correct client to see their open fees.';
+  suspenseFeeState.charges=[];
+  previewSuspenseFeeMatch();
+}
+
+async function loadSuspenseFeeCharges(clientId){
+  const state=suspenseFeeState;
+  if(!state||!clientId)return;
+  state.clientId=clientId;
+  const area=document.getElementById('suspFeeCharges');
+  if(area)area.textContent='Loading open fees...';
+  const{data,error}=await sb('nyilora_charges')
+    .select('id,loan_id,charge_type,description,amount,amount_paid,charge_date')
+    .eq('business_id',currentUser.business_id).eq('client_id',clientId)
+    .in('charge_type',['registration_fee','processing_fee'])
+    .in('status',['pending','partially_paid']).order('charge_date',{ascending:false}).limit(100);
+  if(state!==suspenseFeeState||state.clientId!==clientId||!area)return;
+  if(error){area.textContent=error.message;return;}
+  const charges=(data||[]).filter(c=>Number(c.amount)-Number(c.amount_paid)>0.001);
+  const loanIds=[...new Set(charges.map(c=>c.loan_id).filter(Boolean))];
+  let loanNos={};
+  if(loanIds.length){
+    const loansResult=await sb('loans').select('id,loan_no').eq('business_id',currentUser.business_id).in('id',loanIds);
+    loanNos=Object.fromEntries((loansResult.data||[]).map(l=>[l.id,l.loan_no]));
+  }
+  if(state!==suspenseFeeState||state.clientId!==clientId||!document.getElementById('suspFeeCharges'))return;
+  state.charges=charges;
+  if(!charges.length){
+    area.innerHTML='<p>No open registration or processing fees for this client. Create the correct charge under Excess & Charges first, then return here.</p>';
+    previewSuspenseFeeMatch();return;
+  }
+  area.innerHTML=`<strong>Open fees</strong><div style="margin-top:8px">${charges.map((c,i)=>{
+    const due=Number((Number(c.amount)-Number(c.amount_paid)).toFixed(2));
+    const label=c.charge_type==='registration_fee'?'Registration':'Processing';
+    return `<div style="display:flex;align-items:center;gap:8px;margin:5px 0;flex-wrap:wrap"><label for="suspFeeAmount${i}" style="flex:1;min-width:190px">${label} · ${escapeHtml(loanNos[c.loan_id]||'client charge')} · due KES ${fmtMoney(due)}</label><input class="input" type="number" min="0" max="${due}" step="0.01" value="0" id="suspFeeAmount${i}" style="width:105px" oninput="previewSuspenseFeeMatch()"></div>`;
+  }).join('')}</div><button class="btn btn-outline btn-sm" onclick="fillSuspenseFeeAmounts()">Fill available fees</button>`;
+  previewSuspenseFeeMatch();
+}
+
+function fillSuspenseFeeAmounts(){
+  const state=suspenseFeeState;
+  if(!state)return;
+  let remaining=Math.round(state.amount*100);
+  const indices=state.charges.map((_,i)=>i).sort((a,b)=>{
+    const x=state.charges[a],y=state.charges[b];
+    return (x.charge_type==='registration_fee'?0:1)-(y.charge_type==='registration_fee'?0:1);
+  });
+  for(const i of indices){
+    const c=state.charges[i],input=document.getElementById(`suspFeeAmount${i}`);
+    if(!input)continue;
+    const due=Math.round((Number(c.amount)-Number(c.amount_paid))*100);
+    const cents=Math.max(0,Math.min(remaining,due));
+    input.value=(cents/100).toFixed(2);
+    remaining-=cents;
+  }
+  previewSuspenseFeeMatch();
+}
+
+function previewSuspenseFeeMatch(){
+  const state=suspenseFeeState,out=document.getElementById('suspFeePreview');
+  const button=document.getElementById('suspFeeSubmit');
+  if(!state||!out||!button)return;
+  let cents=0,valid=!!state.clientId&&state.charges.length>0;
+  for(let i=0;i<state.charges.length;i++){
+    const c=state.charges[i],value=Number(document.getElementById(`suspFeeAmount${i}`)?.value||0);
+    const due=Number(c.amount)-Number(c.amount_paid);
+    if(!Number.isFinite(value)||value<0||value>due+0.001||Math.abs(Math.round(value*100)-value*100)>0.00001)valid=false;
+    cents+=Math.round(value*100);
+  }
+  const target=Math.round(state.amount*100);
+  if(cents!==target)valid=false;
+  out.textContent=`Allocated KES ${fmtMoney(cents/100)} of KES ${fmtMoney(state.amount)}. ${valid?'Loan balance will stay unchanged.':'Allocate the exact payment amount without exceeding any fee due.'}`;
+  button.disabled=!valid;
+}
+
+async function confirmSuspenseFeeMatch(){
+  if(!requireSuspenseManage())return;
+  previewSuspenseFeeMatch();
+  const state=suspenseFeeState,button=document.getElementById('suspFeeSubmit');
+  if(!state||!button||button.disabled)return;
+  const allocations=state.charges.map((c,i)=>({charge_id:c.id,amount:Number(document.getElementById(`suspFeeAmount${i}`)?.value||0)})).filter(x=>x.amount>0);
+  if(!await confirm_(`Apply KES ${fmtMoney(state.amount)} to the selected fees? The loan balance will not change.`))return;
+  button.disabled=true;button.textContent='Matching...';
+  const{data,error}=await supabaseClient.rpc('nyilora_match_suspense_to_fees',{
+    p_source_type:state.entryType,p_source_id:state.entryId,p_client_id:state.clientId,
+    p_allocations:allocations,p_payment_method:document.getElementById('suspFeeMethod')?.value||'mpesa'
+  });
+  if(error){toast(error.message,'error');button.disabled=false;button.textContent='Confirm Fee Match';return;}
+  toast(`KES ${fmtMoney(data?.amount||state.amount)} applied to ${data?.fee_count||allocations.length} fee(s); loan balance unchanged.`,'success');
+  closeModal();renderSuspense();
 }
 
 async function openSuspenseMatchModal(entryId, entryType, amount, ref, suggestedLoanId=''){
@@ -6543,16 +6672,14 @@ async function confirmSuspenseMatch(entryId, entryType, amount, ref){
       if(ref){
         await sb('unmatched_payments').update({
           resolved:true,
-          resolved_at:new Date().toISOString(),
-          resolved_by:currentUser.id
+          resolved_at:new Date().toISOString()
         }).eq('business_id',currentUser.business_id).eq('mpesa_reference',ref);
       }
     } else {
       // Mark unmatched_payments row as resolved
       await sb('unmatched_payments').update({
         resolved:true,
-        resolved_at:new Date().toISOString(),
-        resolved_by:currentUser.id
+        resolved_at:new Date().toISOString()
       }).eq('id',entryId);
     }
 
