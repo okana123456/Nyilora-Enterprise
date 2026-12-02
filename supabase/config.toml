@@ -10,6 +10,9 @@ verify_jwt = false
 [functions.service-payment-callback]
 verify_jwt = false
 
+[functions.reconcile-service-payment]
+verify_jwt = true
+
 [functions.sms-bundle-payment-callback]
 verify_jwt = false
 

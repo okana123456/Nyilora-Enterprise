@@ -1289,15 +1289,23 @@ async function startServiceBillingPayment(btn){
 }
 async function checkServiceBillingPayment(btn){
   if(btn){ btn.disabled = true; var oldText = btn.textContent; btn.textContent = 'Checking...'; }
-  await loadServiceBillingStatus({ silent:false });
-  if(serviceBilling.paid){
-    localStorage.removeItem(serviceBillingMinKey());
-    removeServiceBillingOverlay();
-    toast('Payment confirmed. System reopened.', 'success');
-  }else{
-    toast('Payment not confirmed yet. Try again after the phone payment completes.', 'warning');
+  try{
+    const {data,error}=await supabaseClient.functions.invoke('reconcile-service-payment',{body:{}});
+    if(error)throw error;
+    if(!data?.ok)throw new Error(data?.message||'Could not verify payment with Safaricom.');
+    await loadServiceBillingStatus({silent:false});
+    if(serviceBilling.paid){
+      localStorage.removeItem(serviceBillingMinKey());
+      removeServiceBillingOverlay();
+      toast('Payment confirmed. System reopened.', 'success');
+    }else{
+      toast(data.message||'Payment has not been confirmed yet. No new payment is needed.', 'warning');
+    }
+  }catch(e){
+    toast(e.message||'Could not check payment. No new payment is needed.', 'error');
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent=oldText;}
   }
-  if(btn){ btn.disabled = false; btn.textContent = oldText; }
 }
 setInterval(()=>{ if(currentUser && isServiceBillingUser()) loadServiceBillingStatus({silent:true}); }, 60000);
 
