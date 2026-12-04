@@ -342,6 +342,7 @@ tr:hover{background:rgba(255,213,0,.18)}
 
 <script src="config.js"></script>
 <script src="nyilora-reporting.js"></script>
+<script src="collection-tracking.js"></script>
 <script src="nyilora-client-documents.js"></script>
 <script src="nyilora-financial-statements.js"></script>
 <script>
@@ -6886,12 +6887,21 @@ async function renderOfficerPerformance(){
         </table>
       </div>
 
+      <div id="collectionTrackingPanel"></div>
+
       ${rows.length>0?`
       <div class="charts-grid">
         <div class="chart-card"><h3>Active Loans per Officer</h3><canvas id="chartOfficerLoans"></canvas></div>
         <div class="chart-card"><h3>Collections This Month per Officer</h3><canvas id="chartOfficerCollections"></canvas></div>
       </div>`:''}
     `;
+
+    CollectionTracking.configure({
+      reporting:NyiloraReporting,loans:allLoans,schedules:cachedData.schedules||[],repayments:allReps,
+      officers:filteredOfficers,dateOf:repaymentBusinessDate,officerOf:canonicalLoanOfficerId,
+      branchName,shiftDate:shiftISODate,today:kenyaDateISO(),brand:'Nyilora'
+    });
+    CollectionTracking.render();
 
     if(rows.length>0){
       Object.values(charts).forEach(c=>{try{c.destroy()}catch(e){}});
