@@ -42,7 +42,7 @@
     const due=rows.length;
     const prepaid=rows.filter(row=>row.clearedBefore).length;
     const cleared=rows.filter(row=>phase==='before'?row.clearedBefore:row.clearedThrough).length;
-    return {due,target:Math.ceil(due*0.95),prepaid,cleared,clearedOnDay:Math.max(0,cleared-prepaid),
+    return {due,target:Math.floor(due*0.95),prepaid,cleared,clearedOnDay:Math.max(0,cleared-prepaid),
       remaining:due-cleared,rate:due?cleared/due*100:0};
   }
   let dashboard=null,selectedDate=null,exportRows={daily:[],prepayment:[]};
@@ -78,7 +78,7 @@
           'Branch / Officer':label,'Branch':branchLabel,'Clients Due':count.due,
           '95% Target':count.target,'Prepaid':count.prepaid,'Cleared':count.cleared,
           'Cleared on Due Day':count.clearedOnDay,'Still Due':count.remaining,
-          'Collection Rate %':Number(count.rate.toFixed(1)),
+          'Collection Rate %':count.rate/100,
         });
       };
       add(branchLabel,'branch',branchClients);
@@ -92,7 +92,7 @@
       download.push({'Branch / Officer':'ALL BRANCHES','Branch':'','Clients Due':count.due,
         '95% Target':count.target,'Prepaid':count.prepaid,'Cleared':count.cleared,
         'Cleared on Due Day':count.clearedOnDay,'Still Due':count.remaining,
-        'Collection Rate %':Number(count.rate.toFixed(1))});
+        'Collection Rate %':count.rate/100});
     }
     return {display,download};
   }
@@ -106,7 +106,7 @@
       <td>${row.remaining}</td><td><strong style="color:${row.rate>=95?'var(--accent-green)':'var(--accent-red)'}">${row.rate.toFixed(1)}%</strong></td></tr>`;
     return `<div class="card" style="margin:18px 0">
       <h3 style="margin-bottom:6px">${safe(title)} · ${safe(dueDate)}</h3>
-      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">95% target = round up 95% of clients due. ${kind==='prepayment'?'Prepaid means fully cleared before the due day.':'Cleared includes prepayments and payments received on the due day.'}</p>
+      <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">95% target = whole-number part of 95% of clients due. ${kind==='prepayment'?'Prepaid means fully cleared before the due day.':'Cleared includes prepayments and payments received on the due day.'}</p>
       <div class="table-wrap"><table><thead><tr><th>Branch / Officer</th><th>Branch</th><th>Clients Due</th><th>95% Target</th><th>Prepaid</th><th>Cleared</th><th>Still Due</th><th>CR</th></tr></thead>
       <tbody>${report.display.map(cell).join('')||'<tr><td colspan="8" style="text-align:center">No scheduled client dues for this date and portfolio</td></tr>'}</tbody></table></div>
     </div>`;
@@ -146,6 +146,10 @@
     if(!dashboard||!['daily','prepayment'].includes(kind)||typeof XLSX==='undefined')return;
     const dueDate=kind==='daily'?selectedDate:dashboard.shiftDate(selectedDate,1);
     const sheet=XLSX.utils.json_to_sheet(exportRows[kind]);
+    for(let index=0;index<exportRows[kind].length;index++){
+      const rateCell=sheet[`J${index+2}`];
+      if(rateCell)rateCell.z='0.0%';
+    }
     sheet['!cols']=[{wch:13},{wch:26},{wch:20},{wch:14},{wch:12},{wch:12},{wch:12},{wch:20},{wch:12},{wch:18}];
     const book=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book,sheet,kind==='daily'?'Daily CR':'Prepayment CR');
