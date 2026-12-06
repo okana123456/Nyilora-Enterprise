@@ -6219,7 +6219,7 @@ async function renderSuspense(){
       <h3 class="dash-h3">Unmatched M-Pesa (Daraja Queue)</h3>
       <div class="table-wrap" style="margin-bottom:14px">
         <table>
-          <thead><tr>${canManage?'<th style="width:34px"><input type="checkbox" aria-label="Select all M-Pesa suspense rows" onchange="toggleSuspenseTypeSelection(\'mpesa\',this.checked)"></th>':''}<th>Date</th><th>M-Pesa Ref</th><th>Phone</th><th>Account Ref</th><th>Amount</th><th>${canManage?'Actions':'Access'}</th></tr></thead>
+          <thead><tr>${canManage?'<th style="width:34px"><input type="checkbox" aria-label="Select all M-Pesa suspense rows" onchange="toggleSuspenseTypeSelection(\'mpesa\',this.checked)"></th>':''}<th>Date</th><th>M-Pesa Ref</th><th>Phone</th><th>Account Ref</th><th>Amount</th><th>Why held</th><th>${canManage?'Actions':'Access'}</th></tr></thead>
           <tbody>
             ${queue.length?queue.map(q=>`
               <tr>
@@ -6229,12 +6229,13 @@ async function renderSuspense(){
                 <td>${paymentPhoneHtml(q)}</td>
                 <td>${escapeHtml(q.bill_ref_number||'-')}${q.loan_id?'<br><span class="badge badge-blue">Suggested loan found</span>':''}</td>
                 <td><strong style="color:var(--accent-green)">${fmtMoney(q.trans_amount)}</strong></td>
+                <td style="max-width:230px;font-size:12px">${escapeHtml(q.review_reason|| (q.recorded_error?'Callback processing error; ask an admin to review':'Needs staff review'))}</td>
                 ${canManage?`<td style="display:flex;gap:4px;flex-wrap:wrap">
                   <button class="btn btn-success btn-sm" onclick="openSuspenseMatchModal('${q.id}','mpesa',${q.trans_amount},'${q.trans_id||''}','${q.loan_id||''}')">Loan Repayment</button>
                   <button class="btn btn-outline btn-sm" onclick="openSuspenseFeeModal('${q.id}','mpesa',${q.trans_amount},'${q.trans_id||''}')">Registration / Processing Fee</button>
                   <button class="btn btn-outline btn-sm" onclick="dismissMpesaPayment('${q.id}')">Dismiss</button>
                 </td>`:'<td><span class="badge badge-blue">View only</span></td>'}
-              </tr>`).join(''):`<tr><td colspan="${canManage?7:6}"><div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px">No unmatched M-Pesa payments</div></td></tr>`}
+              </tr>`).join(''):`<tr><td colspan="${canManage?8:7}"><div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:13px">No unmatched M-Pesa payments</div></td></tr>`}
           </tbody>
         </table>
       </div>

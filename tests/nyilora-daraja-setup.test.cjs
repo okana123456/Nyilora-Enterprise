@@ -114,12 +114,15 @@ async function main() {
   assert.equal((await validation.json()).ResultCode, 0);
 
   const seen = [];
+  const reviewUpdates = [];
+  let candidateRows = [{ id: 'client-1', business_id: 'BIZ-A1C8E7FBD382', full_name: 'Test borrower' }];
+  let autoConfirm = false;
   const callbackClient = () => ({
     rpc: async (name, parameters) => {
       seen.push({ name, parameters });
       if (name === 'nyilora_get_c2b_callback_token') return { data: callbackToken, error: null };
       if (name === 'nyilora_callback_id_candidates') return {
-        data: [{ id: 'client-1', business_id: 'BIZ-A1C8E7FBD382', full_name: 'Test borrower' }],
+        data: candidateRows,
         error: null,
       };
       throw new Error(`Unexpected RPC ${name}`);
@@ -127,7 +130,9 @@ async function main() {
     from: table => {
       const query = {
         select: () => query, eq: () => query, or: () => query, limit: () => query,
-        order: () => query, gt: () => query, update: () => query, insert: () => query,
+        order: () => query, gt: () => query, in: () => query,
+        update: values => { if (table === 'mpesa_callback_queue' && values.review_reason) reviewUpdates.push(values.review_reason); return query; },
+        insert: () => query,
         maybeSingle: async () => ({
           data: table === 'nyilora_branches' ? { id: 'head-office' }
             : table === 'mpesa_callback_queue' ? { id: 'queue-1' } : null,
@@ -135,9 +140,10 @@ async function main() {
         }),
         then: (resolve, reject) => Promise.resolve({
           data: table === 'loan_settings'
-            ? [{ business_id: 'BIZ-A1C8E7FBD382', mpesa_shortcode: '654321', mpesa_auto_confirm: false }]
+            ? [{ business_id: 'BIZ-A1C8E7FBD382', mpesa_shortcode: '654321', mpesa_auto_confirm: autoConfirm }]
             : table === 'loans'
               ? [{ id: 'loan-1', client_id: 'client-1', business_id: 'BIZ-A1C8E7FBD382', status: 'active' }]
+              : table === 'nyilora_charges' ? [{ id: 'fee-1' }]
               : null,
           error: null,
         }).then(resolve, reject),
@@ -159,6 +165,24 @@ async function main() {
   assert.equal(idMatch.parameters.p_account_reference, '12345678');
   assert.equal(idMatch.parameters.p_business_id, 'BIZ-A1C8E7FBD382');
   assert.notEqual(idMatch.parameters.p_account_reference, '254700999888');
+  assert.ok(reviewUpdates.some(reason => reason.includes('confirmation is off')));
+
+  candidateRows = [];
+  await liveCallback(new Request(`${projectUrl}/functions/v1/payment-callback?token=${callbackToken}`,
+    { method: 'POST', body: JSON.stringify({
+      TransID: 'TESTTX124', BusinessShortCode: '654321', BillRefNumber: '7654321',
+      TransAmount: '200', TransTime: '20261126120100',
+    }) }));
+  assert.ok(reviewUpdates.some(reason => reason.includes('does not match one registered client ID')));
+
+  candidateRows = [{ id: 'client-1', business_id: 'BIZ-A1C8E7FBD382', full_name: 'Test borrower' }];
+  autoConfirm = true;
+  await liveCallback(new Request(`${projectUrl}/functions/v1/payment-callback?token=${callbackToken}`,
+    { method: 'POST', body: JSON.stringify({
+      TransID: 'TESTTX125', BusinessShortCode: '654321', BillRefNumber: '12345678',
+      TransAmount: '500', TransTime: '20261126120200',
+    }) }));
+  assert.ok(reviewUpdates.some(reason => reason.includes('choose fees or loan repayment')));
 
   const callbackSource = fs.readFileSync('supabase/functions/payment-callback/index.ts', 'utf8');
   assert.match(callbackSource, /nyilora_callback_id_candidates/);

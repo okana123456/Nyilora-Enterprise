@@ -275,9 +275,15 @@ serve(async (req) => {
       queueId = existingQueue?.id;
     }
     if (!queueId) throw new Error("Could not persist the M-Pesa callback before allocation");
+    const holdForReview = async (reason: string) => {
+      const { error } = await supabase.from("mpesa_callback_queue")
+        .update({ review_reason: reason }).eq("id", queueId);
+      if (error) console.error("Could not save callback review reason", error);
+    };
     if (clientLookupError) {
       // Persist the callback first so a temporary lookup/deployment failure
       // cannot discard a received payment.
+      await holdForReview("Client ID lookup is unavailable; retry after the callback service recovers");
       throw clientLookupError;
     }
 
@@ -286,6 +292,7 @@ serve(async (req) => {
         console.error("Could not identify the Nyilora business for payment", transId, shortcode, payerPhone);
         return accepted;
       }
+      await holdForReview("Paybill account does not match one registered client ID; verify the receipt and borrower before matching");
       // The queue is the live M-Pesa suspense register. Store a fallback only
       // if queue persistence failed; writing both would double its UI total.
       if (!queueId) {
@@ -317,7 +324,10 @@ serve(async (req) => {
     if (activeLoansError) throw activeLoansError;
     // A national ID identifies the borrower, not a particular loan.
     // Multiple active loans need a staff choice in Suspense.
-    if ((activeLoans || []).length > 1) return accepted;
+    if ((activeLoans || []).length > 1) {
+      await holdForReview("Client has more than one active loan; choose the intended loan in Suspense");
+      return accepted;
+    }
     const loan = activeLoans?.[0] || null;
 
     // An ID number identifies the client, but it does not tell us whether a
@@ -334,9 +344,7 @@ serve(async (req) => {
         .limit(1);
       if (openFeesError) throw openFeesError;
       if (openFees?.length) {
-        await supabase.from("mpesa_callback_queue")
-          .update({ review_reason: "Possible registration or processing fee; choose fees or loan repayment in Suspense" })
-          .eq("id", queueId);
+        await holdForReview("Possible registration or processing fee; choose fees or loan repayment in Suspense");
         return accepted;
       }
     }
@@ -395,6 +403,7 @@ serve(async (req) => {
         });
         if (unmatchedError) throw unmatchedError;
       }
+      await holdForReview("No active loan with a balance; review fees, credit or the intended borrower");
       return accepted;
     }
     if (!autoConfirm) {
@@ -404,6 +413,7 @@ serve(async (req) => {
           .update({ business_short_code: shortcode, loan_id: loan.id })
           .eq("id", queueId);
       }
+      await holdForReview("Automatic M-Pesa confirmation is off; staff must confirm this payment");
       return accepted;
     }
 
@@ -446,7 +456,7 @@ serve(async (req) => {
         processing_fee_portion: processingFeePortion,
         loan_portion: loanPortion,
         credit_portion: creditPortion,
-        notes: `Auto-confirmed via Daraja C2B. Matched by borrower phone account. Allocation: ${allocationNote || "none"}. Payer: ${payerName}`,
+        notes: `Auto-confirmed via Daraja C2B. Matched by borrower ID account. Allocation: ${allocationNote || "none"}. Payer: ${payerName}`,
       })
       .select("id")
       .single();
