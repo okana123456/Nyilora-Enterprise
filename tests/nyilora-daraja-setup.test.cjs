@@ -143,7 +143,7 @@ async function main() {
             ? [{ business_id: 'BIZ-A1C8E7FBD382', mpesa_shortcode: '654321', mpesa_auto_confirm: autoConfirm }]
             : table === 'loans'
               ? [{ id: 'loan-1', client_id: 'client-1', business_id: 'BIZ-A1C8E7FBD382', status: 'active' }]
-              : table === 'nyilora_charges' ? [{ id: 'fee-1' }]
+              : table === 'nyilora_charges' ? [{ id: 'fee-1', charge_type: 'processing_fee', loan_id: 'loan-1' }]
               : null,
           error: null,
         }).then(resolve, reject),

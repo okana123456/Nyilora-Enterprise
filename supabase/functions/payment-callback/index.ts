@@ -330,20 +330,20 @@ serve(async (req) => {
     }
     const loan = activeLoans?.[0] || null;
 
-    // An ID number identifies the client, but it does not tell us whether a
-    // fee-sized payment is a fee or an instalment. Keep ambiguous amounts in
-    // Suspense for staff to choose; never reduce a loan on a guess.
+    // Fee-sized amounts need a staff choice while a fee for the current loan
+    // is open, or while fees await allocation before the first disbursement.
+    // Old charges from other loans must not trap repeat-loan repayments.
     if (autoConfirm && [200, 500, 700].includes(amount)) {
       const { data: openFees, error: openFeesError } = await supabase
         .from("nyilora_charges")
-        .select("id")
+        .select("id,loan_id,application_id,charge_type")
         .eq("business_id", businessId)
         .eq("client_id", client.id)
         .in("charge_type", ["registration_fee", "processing_fee"])
         .in("status", ["pending", "partially_paid"])
-        .limit(1);
+        .limit(100);
       if (openFeesError) throw openFeesError;
-      if (openFees?.length) {
+      if (openFees?.some((fee) => !loan || fee.loan_id === loan.id)) {
         await holdForReview("Possible registration or processing fee; choose fees or loan repayment in Suspense");
         return accepted;
       }

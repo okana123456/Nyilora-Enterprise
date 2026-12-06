@@ -3333,6 +3333,9 @@ async function openDisburseModal(appId){
   if(productError)return toast(productError.message,'error');
   if(!nyiloraProductEligible(product,amt,Number(app.applied_term_weeks)))
     return toast('This application needs an eligible loan product before disbursement. Ask an administrator to review it.','error');
+  const{data:feeState,error:feeError}=await supabaseClient.rpc('nyilora_prepare_disbursement_fees',{p_application_id:appId});
+  if(feeError)return toast(`Could not prepare the required fees: ${feeError.message}`,'error');
+  const feeDue=Number(feeState.processing_due||0)+Number(feeState.registration_due||0);
   const rate=Number(product.interest_rate);
   const procFee=PROCESSING_FEE_FLAT;
   // Check returning client BEFORE rendering preview so reg fee shows correctly
@@ -3355,15 +3358,15 @@ async function openDisburseModal(appId){
     <div class="form-group"><label>First Repayment Date</label><input class="input" type="date" id="dFirstRep" value="${localISODate(firstRep)}"></div>
     <div class="card" style="margin-top:12px;font-size:13px">
       <p style="display:flex;justify-content:space-between"><span>Gross Amount</span><strong>${fmtMoney(amt)}</strong></p>
-      <p style="display:flex;justify-content:space-between;color:var(--accent-yellow)"><span>Processing Fee (tracked separately)</span><strong>${fmtMoney(procFee)}</strong></p>
+      <p style="display:flex;justify-content:space-between;color:var(--accent-yellow)"><span>Processing Fee (must be paid first)</span><strong>${fmtMoney(procFee)} · ${fmtMoney(feeState.processing_due||0)} due</strong></p>
       ${regFee>0
-        ?`<p style="display:flex;justify-content:space-between;color:var(--accent-yellow)"><span>Registration Fee <span style="font-size:10px">(new client, tracked separately)</span></span><strong>${fmtMoney(regFee)}</strong></p>`
-        :`<p style="font-size:11px;color:var(--accent-green)">✅ No registration fee — returning client (${(prevLoans||[]).length} previous loan${(prevLoans||[]).length!==1?'s':''})</p>`}
+        ?`<p style="display:flex;justify-content:space-between;color:var(--accent-yellow)"><span>Registration Fee <span style="font-size:10px">(one time, must be paid first)</span></span><strong>${fmtMoney(regFee)} · ${fmtMoney(feeState.registration_due||0)} due</strong></p>`
+        :`<p style="font-size:11px;color:var(--accent-green)">✅ No registration fee — repeat loan (${(prevLoans||[]).length} previous loan${(prevLoans||[]).length!==1?'s':''})</p>`}
       <hr style="border:none;border-top:1px solid var(--border);margin:6px 0">
       <p style="display:flex;justify-content:space-between;font-size:15px"><span><strong>Net Disbursement</strong></span><strong style="color:var(--accent-green)">${fmtMoney(amt)}</strong></p>
-      <p style="font-size:10px;color:var(--text-secondary);margin-top:4px">Every Paybill repayment using the client's registered national ID number reduces the loan balance in full. Fees are not deducted from repayments.</p>
+      <p style="font-size:11px;color:${feeDue>0?'var(--accent-yellow)':'var(--accent-green)'};margin-top:4px">${feeDue>0?`Disbursement blocked: ${regFee>0?'registration and processing fees':'processing fee'} still due (${fmtMoney(feeDue)}). Match an existing receipt from Suspense, or record a verified new payment in Excess & Charges. If unpaid, ask the client to pay first. Then reopen this application.`:'Required fees are paid. Later Paybill payments using the saved national ID go toward the loan.'}</p>
     </div>
-    <div class="modal-actions"><button class="btn btn-outline" onclick="closeModal()">Cancel</button><button class="btn btn-primary" id="btnConfirmDisburse" onclick="confirmDisburse('${appId}','${app.client_id}','${app.applied_term_weeks}')">Confirm & Disburse</button></div>
+    <div class="modal-actions"><button class="btn btn-outline" onclick="closeModal()">Cancel</button>${feeDue>0?`<button class="btn btn-outline" onclick="closeModal();navigateTo('suspense')">Check Suspense</button><button class="btn btn-outline" onclick="closeModal();navigateTo('excess_charges')">View Charges</button>`:''}<button class="btn btn-primary" id="btnConfirmDisburse" ${feeDue>0?'disabled':''} onclick="confirmDisburse('${appId}','${app.client_id}','${app.applied_term_weeks}')">Confirm & Disburse</button></div>
   `,true);
 }
 
@@ -3425,6 +3428,11 @@ async function confirmDisburse(appId,clientId,termWeeks){
       throw new Error(`This client already has active loan ${runningLoan.loan_no||''}. Review it before disbursing another loan.`);
     }
 
+    const{data:feeState,error:feeError}=await supabaseClient.rpc('nyilora_prepare_disbursement_fees',{p_application_id:appId});
+    if(feeError)throw feeError;
+    const feesDue=Number(feeState.processing_due||0)+Number(feeState.registration_due||0);
+    if(feesDue>0)throw new Error(`Disbursement blocked: ${fmtMoney(feesDue)} in ${Number(feeState.registration_due||0)>0?'registration and processing fees':'processing fee'} is unpaid. Match an existing receipt in Suspense, or record a verified payment in Excess & Charges. If unpaid, ask the client to pay first.`);
+
     const amt=Number($('#dAmt').value);const term=Number(termWeeks);
     const{data:product,error:productError}=await sb('loan_products').select('*')
       .eq('id',appCheck.product_id||'00000000-0000-0000-0000-000000000000')
@@ -3472,7 +3480,7 @@ async function confirmDisburse(appId,clientId,termWeeks){
       if(branchError)throw branchError;
     }
     // Full principal is disbursed; automatic fee diversion is disabled.
-    const loanRec={loan_no:loanNo,application_id:appId,client_id:clientId,loan_officer_id:disbOfficerId,product_id:product.id,principal_amount:amt,interest_rate:rate,interest_type:'flat',term_weeks:term,processing_fee:procFee,processing_fee_paid:0,registration_fee_due:0,registration_fee_paid:0,total_interest:c.totalInterest,total_payable:c.totalPayable,weekly_installment:c.weekly,disbursed_amount:amt,disbursement_method:$('#dMethod').value,disbursement_reference:$('#dRef').value,disbursement_date:disbDate,first_repayment_date:firstRep,maturity_date:localISODate(maturity),status:'active',outstanding_balance:c.totalPayable,total_paid:0,arrears_amount:0,overdue_days:0,business_id:currentUser?.business_id,branch_id:disbClient.branch_id,loan_type:disbLoanType};
+    const loanRec={loan_no:loanNo,application_id:appId,client_id:clientId,loan_officer_id:disbOfficerId,product_id:product.id,principal_amount:amt,interest_rate:rate,interest_type:'flat',term_weeks:term,processing_fee:procFee,processing_fee_paid:procFee,registration_fee_due:regFee,registration_fee_paid:regFee,total_interest:c.totalInterest,total_payable:c.totalPayable,weekly_installment:c.weekly,disbursed_amount:amt,disbursement_method:$('#dMethod').value,disbursement_reference:$('#dRef').value,disbursement_date:disbDate,first_repayment_date:firstRep,maturity_date:localISODate(maturity),status:'active',outstanding_balance:c.totalPayable,total_paid:0,arrears_amount:0,overdue_days:0,business_id:currentUser?.business_id,branch_id:disbClient.branch_id,loan_type:disbLoanType};
 
     // Guard: if loan_type column doesn't exist yet in DB, retry without it
     let{data:loan,error:lErr}=await sb('loans').insert(loanRec).select().single();
@@ -3483,26 +3491,6 @@ async function confirmDisburse(appId,clientId,termWeeks){
       loan=res2.data; lErr=res2.error;
     }
     if(lErr)throw lErr;
-
-    // Future-only charge ledger. These charges never alter the loan balance
-    // and repayments are never silently diverted to them.
-    const futureCharges=[{
-      business_id:currentUser.business_id,branch_id:loan.branch_id,client_id:clientId,loan_id:loan.id,
-      charge_type:'processing_fee',description:`Processing fee for loan ${loanNo}`,
-      amount:procFee,amount_paid:0,status:'pending',source:'system',
-      charge_date:disbDate,created_by:currentUser.id
-    }];
-    if(regFee>0)futureCharges.push({
-      business_id:currentUser.business_id,branch_id:loan.branch_id,client_id:clientId,loan_id:loan.id,
-      charge_type:'registration_fee',description:'New client registration fee',
-      amount:regFee,amount_paid:0,status:'pending',source:'system',
-      charge_date:disbDate,created_by:currentUser.id
-    });
-    const{error:chargeErr}=await sb('nyilora_charges').insert(futureCharges);
-    if(chargeErr){
-      console.warn('Future charge ledger insert failed:',chargeErr.message);
-      toast('Loan created, but its separate charge records were not saved. Run the Excess & Charges SQL setup.','warning');
-    }
 
     const schedules=c.schedule.map((s,i)=>{
       const due=parseLocalDate(firstRep);due.setDate(due.getDate()+i*7);
