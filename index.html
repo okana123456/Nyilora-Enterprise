@@ -6519,6 +6519,16 @@ async function openSuspenseMatchModal(entryId, entryType, amount, ref, suggested
   if(error)return toast(`Could not load loans: ${error.message}`,'error');
   let loans;
   try{loans=await suspenseLoanWithClients(recentLoans);}catch(e){return toast(`Could not load clients: ${e.message}`,'error');}
+  if(entryType==='mpesa'&&!suggestedLoanId){
+    const{data:payment}=await sb('mpesa_callback_queue')
+      .select('bill_ref_number').eq('business_id',currentUser.business_id)
+      .eq('id',entryId).maybeSingle();
+    const accountDigits=String(payment?.bill_ref_number||'').replace(/\D/g,'');
+    if(accountDigits.length>=5){
+      const matches=loans.filter(l=>String(l.loan_clients?.id_number||'').replace(/\D/g,'')===accountDigits);
+      if(matches.length===1)suggestedLoanId=matches[0].id;
+    }
+  }
 
   openModal(`
     <h2>Match Suspense Payment to Loan</h2>
@@ -6655,10 +6665,11 @@ async function confirmSuspenseMatch(entryId, entryType, amount, ref){
     const relevantFees=(openCharges||[]).filter(c=>!c.loan_id||c.loan_id===loan.id);
     if(relevantFees.length){
       const feeDue=relevantFees.reduce((sum,c)=>sum+Math.max(0,Number(c.amount||0)-Number(c.amount_paid||0)),0);
-      const choice=window.prompt(`This client has KES ${fmtMoney(feeDue)} in open registration or processing fees. A loan match will NOT pay those fees and will reduce the loan balance. If this receipt is for fees, press Cancel and choose Registration / Processing Fee. Type LOAN only if you verified it is a loan repayment.`);
-      if(String(choice||'').trim().toUpperCase()!=='LOAN'){
+      const after=Math.max(0,Number(loan.outstanding_balance||0)-Number(amount||0));
+      const confirmed=await confirm_(`This client has KES ${fmtMoney(feeDue)} in open registration or processing fees. Apply KES ${fmtMoney(amount)} to loan ${loan.loan_no}? Its balance will become KES ${fmtMoney(after)} and the fees will remain unpaid. Choose Cancel if this payment was for fees.`);
+      if(!confirmed){
         if(btn){btn.disabled=false;btn.textContent='Confirm Match & Apply Payment';}
-        return toast('No loan repayment recorded. Choose Registration / Processing Fee for fee payments.','warning');
+        return toast('No loan repayment recorded. Choose Registration / Processing Fee if this was a fee payment.','warning');
       }
     }
 

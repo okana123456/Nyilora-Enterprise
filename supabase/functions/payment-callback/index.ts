@@ -345,6 +345,13 @@ serve(async (req) => {
         .limit(100);
       if (openFeesError) throw openFeesError;
       if (openFees?.some((fee) => !loan || !fee.loan_id || fee.loan_id === loan.id)) {
+        // Preserve the sole active loan as a suggestion for staff. The
+        // payment remains unconfirmed until they choose its purpose.
+        if (loan) {
+          const { error: suggestionError } = await supabase.from("mpesa_callback_queue")
+            .update({ loan_id: loan.id }).eq("id", queueId);
+          if (suggestionError) throw suggestionError;
+        }
         await holdForReview("Possible registration or processing fee; choose fees or loan repayment in Suspense");
         return accepted;
       }
