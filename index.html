@@ -6067,7 +6067,7 @@ async function openAddChargeModal(){
   const{data:clients,error}=await sb('loan_clients').select('id,full_name,phone').eq('business_id',currentUser.business_id).order('full_name').limit(3000);
   if(error)return toast(error.message,'error');
   window._chargeClientRows=clients||[];
-  openModal(`<h2>Add Client Charge</h2><p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">This records a separate charge. It does not change any loan balance.</p><div class="form-group"><label>Search client</label><input class="input" placeholder="Type name or phone..." oninput="filterChargeClients(this.value)"><select class="select" id="newChargeClient" size="6" style="height:150px;margin-top:6px">${(clients||[]).slice(0,100).map(c=>`<option value="${c.id}">${escapeHtml(c.full_name)} - ${escapeHtml(c.phone||'')}</option>`).join('')}</select></div><div class="form-row"><div class="form-group"><label>Charge type</label><select class="select" id="newChargeType"><option value="other">Other charge</option><option value="processing_fee">Processing fee</option><option value="registration_fee">Registration fee</option><option value="penalty">Penalty</option></select></div><div class="form-group"><label>Amount</label><input class="input" type="number" min="1" id="newChargeAmount"></div></div><div class="form-group"><label>Description</label><input class="input" id="newChargeDescription" placeholder="Reason for this charge"></div><div class="modal-actions"><button class="btn btn-outline" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveManualCharge()">Save charge</button></div>`);
+  openModal(`<h2>Add Client Charge</h2><p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">This records a separate charge. Registration (KES 200) and processing (KES 500) are created from the loan application and may be paid in parts through Suspense or Excess & Charges.</p><div class="form-group"><label>Search client</label><input class="input" placeholder="Type name or phone..." oninput="filterChargeClients(this.value)"><select class="select" id="newChargeClient" size="6" style="height:150px;margin-top:6px">${(clients||[]).slice(0,100).map(c=>`<option value="${c.id}">${escapeHtml(c.full_name)} - ${escapeHtml(c.phone||'')}</option>`).join('')}</select></div><div class="form-row"><div class="form-group"><label>Charge type</label><select class="select" id="newChargeType"><option value="other">Other charge</option><option value="penalty">Penalty</option></select></div><div class="form-group"><label>Amount</label><input class="input" type="number" min="1" id="newChargeAmount"></div></div><div class="form-group"><label>Description</label><input class="input" id="newChargeDescription" placeholder="Reason for this charge"></div><div class="modal-actions"><button class="btn btn-outline" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveManualCharge()">Save charge</button></div>`);
 }
 
 function filterChargeClients(value){
@@ -6078,6 +6078,7 @@ function filterChargeClients(value){
 async function saveManualCharge(){
   const clientId=document.getElementById('newChargeClient')?.value;const amount=Number(document.getElementById('newChargeAmount')?.value||0);const description=(document.getElementById('newChargeDescription')?.value||'').trim();
   if(!clientId||amount<=0||!description)return toast('Select a client, enter the amount and description','warning');
+  if(!['other','penalty'].includes(document.getElementById('newChargeType')?.value))return toast('Registration and processing fees are created from the loan application. Match part payments to those charges.','warning');
   const{error}=await sb('nyilora_charges').insert({business_id:currentUser.business_id,client_id:clientId,charge_type:document.getElementById('newChargeType').value,description,amount,source:'manual',created_by:currentUser.id,charge_date:today()});
   if(error)return toast(error.message,'error');await audit('charge_created','nyilora_charges',null,null,{client_id:clientId,amount,description});toast('Charge recorded separately','success');closeModal();renderExcessCharges();
 }
@@ -6376,7 +6377,7 @@ function openSuspenseFeeModal(entryId,entryType,amount,ref){
   openModal(`
     <h2>Match Suspense Payment to Fees</h2>
     <p style="margin-bottom:12px">Reference <strong>${escapeHtml(ref||'')}</strong> · KES <strong>${fmtMoney(amount)}</strong></p>
-    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">Choose the client and divide the full payment between their open registration and processing fees. This does not reduce any loan balance.</p>
+    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">Fees can be paid in parts. Choose the client, then apply this payment to the open registration and processing fees. The remaining fee balance stays open; the loan balance does not change.</p>
     <div class="form-group"><label>Find client by name, phone or ID number</label>
       <input class="input" id="suspFeeClientSearch" placeholder="Type at least 2 characters" oninput="searchSuspenseFeeClients(this.value)">
       <select class="select" id="suspFeeClient" size="5" style="height:115px;margin-top:6px" onchange="loadSuspenseFeeCharges(this.value)"></select>
@@ -6437,9 +6438,9 @@ async function loadSuspenseFeeCharges(clientId){
   area.innerHTML=`<strong>Open fees</strong><div style="margin-top:8px">${charges.map((c,i)=>{
     const due=Number((Number(c.amount)-Number(c.amount_paid)).toFixed(2));
     const label=c.charge_type==='registration_fee'?'Registration':'Processing';
-    return `<div style="display:flex;align-items:center;gap:8px;margin:5px 0;flex-wrap:wrap"><label for="suspFeeAmount${i}" style="flex:1;min-width:190px">${label} · ${escapeHtml(loanNos[c.loan_id]||'client charge')} · due KES ${fmtMoney(due)}</label><input class="input" type="number" min="0" max="${due}" step="0.01" value="0" id="suspFeeAmount${i}" style="width:105px" oninput="previewSuspenseFeeMatch()"></div>`;
+    return `<div style="display:flex;align-items:center;gap:8px;margin:5px 0;flex-wrap:wrap"><label for="suspFeeAmount${i}" style="flex:1;min-width:190px">${label} · paid KES ${fmtMoney(c.amount_paid||0)} of ${fmtMoney(c.amount)} · remaining KES ${fmtMoney(due)} · ${escapeHtml(loanNos[c.loan_id]||'client charge')}</label><input class="input" type="number" min="0" max="${due}" step="0.01" value="0" id="suspFeeAmount${i}" style="width:105px" oninput="previewSuspenseFeeMatch()"></div>`;
   }).join('')}</div><button class="btn btn-outline btn-sm" onclick="fillSuspenseFeeAmounts()">Fill available fees</button>`;
-  previewSuspenseFeeMatch();
+  fillSuspenseFeeAmounts();
 }
 
 function fillSuspenseFeeAmounts(){
