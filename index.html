@@ -6496,17 +6496,34 @@ async function confirmSuspenseFeeMatch(){
   closeModal();renderSuspense();
 }
 
+let suspenseLoanSearchSequence=0;
+let suspenseLoanSearchTimer=null;
+
+async function suspenseLoanWithClients(loans){
+  const ids=[...new Set((loans||[]).map(l=>l.client_id).filter(Boolean))];
+  if(!ids.length)return [];
+  const{data:clients,error}=await sb('loan_clients')
+    .select('id,full_name,phone,id_number').eq('business_id',currentUser.business_id)
+    .in('id',ids);
+  if(error)throw error;
+  const byId=new Map((clients||[]).map(c=>[c.id,c]));
+  return (loans||[]).map(l=>({...l,loan_clients:byId.get(l.client_id)||null}));
+}
+
 async function openSuspenseMatchModal(entryId, entryType, amount, ref, suggestedLoanId=''){
   if(!requireSuspenseManage())return;
-  const{data:loans}=await sb('loans')
-    .select('id,loan_no,client_id,outstanding_balance,registration_fee_due,registration_fee_paid,processing_fee,processing_fee_paid,loan_clients:loan_clients!loans_client_id_fkey(full_name,phone,id_number)')
+  const{data:recentLoans,error}=await sb('loans')
+    .select('id,loan_no,client_id,outstanding_balance,registration_fee_due,registration_fee_paid,processing_fee,processing_fee_paid')
     .eq('business_id',currentUser.business_id).eq('status','active').gt('outstanding_balance',0)
-    .order('created_at',{ascending:false}).limit(500);
+    .order('created_at',{ascending:false}).limit(150);
+  if(error)return toast(`Could not load loans: ${error.message}`,'error');
+  let loans;
+  try{loans=await suspenseLoanWithClients(recentLoans);}catch(e){return toast(`Could not load clients: ${e.message}`,'error');}
 
   openModal(`
     <h2>Match Suspense Payment to Loan</h2>
     <div class="card" style="margin-bottom:12px;background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.3)">
-      <p><strong>Ref:</strong> ${ref} &nbsp;|&nbsp; <strong>Amount:</strong> KES ${fmtMoney(amount)}</p>
+      <p><strong>Ref:</strong> ${escapeHtml(ref||'')} &nbsp;|&nbsp; <strong>Amount:</strong> KES ${fmtMoney(amount)}</p>
     </div>
     <p style="font-size:12px;color:var(--accent-red);margin-bottom:12px">This action reduces the loan balance. For registration or processing payments, return to Suspense and choose Registration / Processing Fee.</p>
     <div class="form-group">
@@ -6524,11 +6541,14 @@ async function openSuspenseMatchModal(entryId, entryType, amount, ref, suggested
     </div>
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="confirmSuspenseMatch('${entryId}','${entryType}',${amount},'${ref}')">Confirm Match & Apply Payment</button>
+      <button class="btn btn-primary" id="suspMatchSubmit" onclick="confirmSuspenseMatch('${entryId}','${entryType}',${amount},'${ref}')" disabled>Confirm Match & Apply Payment</button>
     </div>
   `);
   window._suspMatchLoans=loans||[];
-  setTimeout(()=>previewSuspenseMatch(Number(amount)||0), 50);
+  suspenseLoanSearchSequence++;
+  const search=document.getElementById('suspMatchSearch');
+  if(search)search.dataset.amount=String(Number(amount)||0);
+  renderSuspenseLoanOptions(loans||[],suggestedLoanId);
 }
 
 function suspenseLoanOption(l, selectedId=''){
@@ -6536,13 +6556,26 @@ function suspenseLoanOption(l, selectedId=''){
   const phone = c.phone || '';
   const idNo = c.id_number ? ' - ID ' + c.id_number : '';
   const selected = selectedId && l.id === selectedId ? ' selected' : '';
-  return `<option value="${l.id}"${selected}>${l.loan_no} - ${c.full_name||'?'} (${phone}${idNo}) - Bal: KES ${fmtMoney(l.outstanding_balance)}</option>`;
+  return `<option value="${l.id}"${selected}>${escapeHtml(l.loan_no||'')} - ${escapeHtml(c.full_name||'?')} (${escapeHtml(phone+idNo)}) - Bal: KES ${fmtMoney(l.outstanding_balance)}</option>`;
+}
+
+function renderSuspenseLoanOptions(loans,preferredId=''){
+  const sel=document.getElementById('suspMatchLoan');
+  if(!sel)return;
+  const selectedId=(loans||[]).some(l=>l.id===preferredId)?preferredId
+    :(loans||[]).length===1?loans[0].id:'';
+  sel.innerHTML=(loans||[]).map(l=>suspenseLoanOption(l,selectedId)).join('');
+  if(selectedId)sel.value=selectedId;
+  else sel.selectedIndex=-1;
+  const search=document.getElementById('suspMatchSearch');
+  previewSuspenseMatch(Number(search?.dataset?.amount||0));
 }
 
 function filterSuspenseLoans(q){
-  const sel=document.getElementById('suspMatchLoan');
   const loans=window._suspMatchLoans||[];
-  const ql=(q||'').toLowerCase();
+  const ql=(q||'').trim().toLowerCase();
+  const sel=document.getElementById('suspMatchLoan');
+  const preferredId=sel?.value||'';
   const filtered=ql.length<2?loans:loans.filter(l=>{
     const nm=(l.loan_clients?.full_name||'').toLowerCase();
     const ph=(l.loan_clients?.phone||'').toLowerCase();
@@ -6550,8 +6583,42 @@ function filterSuspenseLoans(q){
     const ln=(l.loan_no||'').toLowerCase();
     return nm.includes(ql)||ph.includes(ql)||idn.includes(ql)||ln.includes(ql);
   });
-  if(sel) sel.innerHTML=filtered.map(l=>suspenseLoanOption(l)).join('');
-  previewSuspenseMatch(Number(sel?.dataset?.amount||0));
+  renderSuspenseLoanOptions(filtered,preferredId);
+  const seq=++suspenseLoanSearchSequence;
+  clearTimeout(suspenseLoanSearchTimer);
+  if(ql.length<2)return;
+  suspenseLoanSearchTimer=setTimeout(()=>searchAllSuspenseLoans(q,seq),250);
+}
+
+async function searchAllSuspenseLoans(raw,seq){
+  const q=(raw||'').trim().replace(/[^a-zA-Z0-9\s-]/g,'').slice(0,80);
+  if(q.length<2)return;
+  try{
+    const{data:clients,error:clientError}=await sb('loan_clients')
+      .select('id').eq('business_id',currentUser.business_id)
+      .or(`full_name.ilike.%${q}%,phone.ilike.%${q}%,id_number.ilike.%${q}%`)
+      .limit(100);
+    if(clientError)throw clientError;
+    const base=()=>sb('loans')
+      .select('id,loan_no,client_id,outstanding_balance,registration_fee_due,registration_fee_paid,processing_fee,processing_fee_paid')
+      .eq('business_id',currentUser.business_id).eq('status','active').gt('outstanding_balance',0);
+    const requests=[base().ilike('loan_no',`%${q}%`).limit(50)];
+    if(clients?.length)requests.push(base().in('client_id',clients.map(c=>c.id)).limit(100));
+    const results=await Promise.all(requests);
+    for(const result of results)if(result.error)throw result.error;
+    const found=[...new Map(results.flatMap(r=>r.data||[]).map(l=>[l.id,l])).values()];
+    const loans=await suspenseLoanWithClients(found);
+    const search=document.getElementById('suspMatchSearch');
+    if(seq!==suspenseLoanSearchSequence||!search||search.value!==raw)return;
+    const preferredId=document.getElementById('suspMatchLoan')?.value||'';
+    window._suspMatchLoans=loans;
+    renderSuspenseLoanOptions(loans,preferredId);
+  }catch(e){
+    if(seq!==suspenseLoanSearchSequence||!document.getElementById('suspMatchSearch'))return;
+    const out=document.getElementById('suspMatchPreview');
+    if(out)out.textContent=`Loan search failed: ${e.message}`;
+    toast(`Loan search failed: ${e.message}`,'error');
+  }
 }
 
 function previewSuspenseMatch(amount){
@@ -6560,7 +6627,9 @@ function previewSuspenseMatch(amount){
   if(!sel||!out)return;
   sel.dataset.amount=String(amount||0);
   const loan=(window._suspMatchLoans||[]).find(l=>l.id===sel.value);
-  if(!loan){ out.textContent='Select a loan to preview the balance after matching.'; return; }
+  const button=document.getElementById('suspMatchSubmit');
+  if(button)button.disabled=!loan;
+  if(!loan){ out.textContent=sel.options.length?'Tap the correct loan in the list to continue.':'No active loan found. Search by client name, ID, phone or loan number.'; return; }
   const bal=Number(loan.outstanding_balance||0);
   const allocation=calculatePaymentAllocation(loan,Number(amount||0));
   const after=Math.max(0,bal-allocation.loanPortion);
@@ -6570,7 +6639,8 @@ function previewSuspenseMatch(amount){
 async function confirmSuspenseMatch(entryId, entryType, amount, ref){
   if(!requireSuspenseManage())return;
   const loanId=document.getElementById('suspMatchLoan')?.value;
-  if(!loanId)return toast('Please select a loan','warning');
+  if(!loanId||!(window._suspMatchLoans||[]).some(l=>l.id===loanId))
+    return toast('Select the correct active loan from the list','warning');
   const btn=[...document.querySelectorAll('.modal-actions .btn-primary')].find(b=>/Confirm Match/i.test(b.textContent||''));
   if(btn){ btn.disabled=true; btn.textContent='Matching...'; }
   try{
