@@ -6507,6 +6507,7 @@ async function openSuspenseMatchModal(entryId, entryType, amount, ref, suggested
     <div class="card" style="margin-bottom:12px;background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.3)">
       <p><strong>Ref:</strong> ${ref} &nbsp;|&nbsp; <strong>Amount:</strong> KES ${fmtMoney(amount)}</p>
     </div>
+    <p style="font-size:12px;color:var(--accent-red);margin-bottom:12px">This action reduces the loan balance. For registration or processing payments, return to Suspense and choose Registration / Processing Fee.</p>
     <div class="form-group">
       <label>Select Loan to Apply Payment To</label>
       <input class="input" id="suspMatchSearch" placeholder="Type client name, phone, ID or loan no..." oninput="filterSuspenseLoans(this.value)" style="margin-bottom:8px">
@@ -6574,6 +6575,21 @@ async function confirmSuspenseMatch(entryId, entryType, amount, ref){
   try{
     const{data:loan}=await sb('loans').select('*').eq('id',loanId).single();
     if(!loan)throw new Error('Loan not found');
+    const{data:openCharges,error:chargeError}=await sb('nyilora_charges')
+      .select('charge_type,loan_id,amount,amount_paid')
+      .eq('business_id',currentUser.business_id).eq('client_id',loan.client_id)
+      .in('charge_type',['registration_fee','processing_fee'])
+      .in('status',['pending','partially_paid']).limit(100);
+    if(chargeError)throw chargeError;
+    const relevantFees=(openCharges||[]).filter(c=>!c.loan_id||c.loan_id===loan.id);
+    if(relevantFees.length){
+      const feeDue=relevantFees.reduce((sum,c)=>sum+Math.max(0,Number(c.amount||0)-Number(c.amount_paid||0)),0);
+      const choice=window.prompt(`This client has KES ${fmtMoney(feeDue)} in open registration or processing fees. A loan match will NOT pay those fees and will reduce the loan balance. If this receipt is for fees, press Cancel and choose Registration / Processing Fee. Type LOAN only if you verified it is a loan repayment.`);
+      if(String(choice||'').trim().toUpperCase()!=='LOAN'){
+        if(btn){btn.disabled=false;btn.textContent='Confirm Match & Apply Payment';}
+        return toast('No loan repayment recorded. Choose Registration / Processing Fee for fee payments.','warning');
+      }
+    }
 
     // Record the repayment
     const receiptNo=generateUniqueNo('RCP');

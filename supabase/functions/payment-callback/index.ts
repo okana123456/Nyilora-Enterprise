@@ -330,10 +330,11 @@ serve(async (req) => {
     }
     const loan = activeLoans?.[0] || null;
 
-    // Fee-sized amounts need a staff choice while a fee for the current loan
-    // is open, or while fees await allocation before the first disbursement.
-    // Old charges from other loans must not trap repeat-loan repayments.
-    if (autoConfirm && [200, 500, 700].includes(amount)) {
+    // Amount alone cannot tell a fee from a repayment: clients may split
+    // KES 700 across any amounts. Hold every receipt while a relevant fee is
+    // open; staff must choose its purpose before the loan balance changes.
+    // A charge tied to an older loan does not trap a repeat-loan repayment.
+    if (autoConfirm) {
       const { data: openFees, error: openFeesError } = await supabase
         .from("nyilora_charges")
         .select("id,loan_id,application_id,charge_type")
@@ -343,7 +344,7 @@ serve(async (req) => {
         .in("status", ["pending", "partially_paid"])
         .limit(100);
       if (openFeesError) throw openFeesError;
-      if (openFees?.some((fee) => !loan || fee.loan_id === loan.id)) {
+      if (openFees?.some((fee) => !loan || !fee.loan_id || fee.loan_id === loan.id)) {
         await holdForReview("Possible registration or processing fee; choose fees or loan repayment in Suspense");
         return accepted;
       }

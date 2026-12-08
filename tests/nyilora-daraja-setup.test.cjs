@@ -183,6 +183,14 @@ async function main() {
       TransAmount: '500', TransTime: '20261126120200',
     }) }));
   assert.ok(reviewUpdates.some(reason => reason.includes('choose fees or loan repayment')));
+  const reviewsBeforeSplit=reviewUpdates.length;
+  await liveCallback(new Request(`${projectUrl}/functions/v1/payment-callback?token=${callbackToken}`,
+    { method: 'POST', body: JSON.stringify({
+      TransID: 'TESTTX126', BusinessShortCode: '654321', BillRefNumber: '12345678',
+      TransAmount: '400', TransTime: '20261208004300',
+    }) }));
+  assert.equal(reviewUpdates.length,reviewsBeforeSplit+1,'a split KES 400 fee is held for staff review');
+  assert.ok(reviewUpdates.at(-1).includes('choose fees or loan repayment'));
 
   const callbackSource = fs.readFileSync('supabase/functions/payment-callback/index.ts', 'utf8');
   assert.match(callbackSource, /nyilora_callback_id_candidates/);
