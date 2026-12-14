@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Nyilora Enterprise",
+  "short_name": "Nyilora",
+  "description": "Smart Lending. Clear Repayments.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#e5f5e8",
+  "theme_color": "#197346",
+  "icons": [
+    { "src": "/icons/nyilora-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/nyilora-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

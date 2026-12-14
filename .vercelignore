@@ -1,6 +1,9 @@
 # Deploy only the Nyilora browser app. Supabase functions and SQL are not web files.
 /*
 !index.html
+!manifest.webmanifest
+!sw.js
+!icons
 !config.js
 !nyilora-reporting.js
 !collection-tracking.js

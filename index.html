@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Nyilora Enterprise — Smart Lending. Clear Repayments.</title>
 <meta name="description" content="Nyilora Enterprise loan management system. Smart Lending. Clear Repayments.">
+<meta name="theme-color" content="#197346">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/nyilora-192.png">
+<link rel="apple-touch-icon" href="/icons/nyilora-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -79,6 +83,7 @@ a{color:var(--accent-blue);text-decoration:none}
 .btn-sm{padding:3px 7px;font-size:10px}
 .btn-icon{padding:4px 6px;font-size:12px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
+.install-app-btn{justify-content:center;min-height:44px}
 .btn-google{background:#fff;color:#333;border:1px solid #ddd;font-weight:600;display:flex;align-items:center;gap:8px;justify-content:center}
 .btn-google:hover{background:#f5f5f5}
 .auth-divider{display:flex;align-items:center;gap:12px;margin:20px 0;color:var(--text-secondary);font-size:12px}
@@ -250,6 +255,7 @@ tr:hover{background:rgba(255,213,0,.18)}
       <input class="input" id="loginPassword" type="password" placeholder="Enter password" autocomplete="current-password">
     </div>
     <button class="btn btn-primary" style="width:100%;padding:12px" onclick="handleEmailLogin()">Sign In</button>
+    <button class="btn btn-outline install-app-btn" data-install-app style="display:none;width:100%;margin-top:12px" onclick="installNyiloraApp()">Install Nyilora app</button>
     <p style="margin-top:10px;font-size:12px;color:var(--text-secondary);text-align:right">
       <a href="#" onclick="showForgotPassword(event)">Forgot Password?</a>
     </p>
@@ -329,6 +335,7 @@ tr:hover{background:rgba(255,213,0,.18)}
 <span style="font-size:11px;line-height:24px">Light</span>
 </div>
 <button onclick="openSwitchUserModal()" style="margin-bottom:6px">Switch User</button>
+<button class="install-app-btn" data-install-app style="display:none;margin-bottom:6px" onclick="installNyiloraApp()">Install Nyilora app</button>
 <button onclick="handleLogout()">Logout</button>
 </div>
 </aside>
@@ -8724,7 +8731,43 @@ document.addEventListener('keydown',e=>{
 });
 
 // ═══ INIT ═══
+let nyiloraInstallPrompt=null;
+function updateNyiloraInstallButtons(){
+  const installed=window.matchMedia('(display-mode: standalone)').matches
+    || window.navigator.standalone===true;
+  document.querySelectorAll('[data-install-app]').forEach(button=>{
+    button.style.display=window.location.protocol==='https:'&&!installed?'inline-flex':'none';
+  });
+}
+async function installNyiloraApp(){
+  if(nyiloraInstallPrompt){
+    const prompt=nyiloraInstallPrompt;
+    nyiloraInstallPrompt=null;
+    await prompt.prompt();
+    const result=await prompt.userChoice;
+    if(result.outcome==='accepted')updateNyiloraInstallButtons();
+    return;
+  }
+  const isApple=/iPad|iPhone|iPod/.test(navigator.userAgent);
+  alert(isApple
+    ? 'To install Nyilora, open this page in Safari, tap Share, then Add to Home Screen.'
+    : 'To install Nyilora, open the browser menu (⋮) and choose Install app or Add to Home screen.');
+}
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();
+  nyiloraInstallPrompt=event;
+  updateNyiloraInstallButtons();
+});
+window.addEventListener('appinstalled',()=>{
+  nyiloraInstallPrompt=null;
+  updateNyiloraInstallButtons();
+});
 (async()=>{
+  updateNyiloraInstallButtons();
+  if(window.location.protocol==='https:' && 'serviceWorker' in navigator){
+    window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js')
+      .catch(error=>console.warn('Nyilora app installation unavailable',error)));
+  }
   setupMobileProtections();
   keepSupabaseAlive();
   const loggedIn=await checkAuthSession();
