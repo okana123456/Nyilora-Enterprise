@@ -2394,6 +2394,9 @@ function showAllClients(show){
 function renderClientRows(clients){
   const isAdmin=hasRole('admin','branch_manager');
   return clients.map(c=>{
+    const canCorrectRegistration=isNyiloraOfficerOnly() &&
+      c.created_by===currentUser.id && c.loan_officer_id===currentUser.id &&
+      c.business_id===currentUser.business_id && c.branch_id===currentUser.branch_id;
     const transferBtn=isAdmin?`<button class="btn btn-outline btn-sm" onclick="openTransferClientModal('${c.id}','${(c.full_name||'').replace(/'/g,"\\'")}')">Transfer</button> `:'';
     const chkCell=isAdmin?`<td><input type="checkbox" class="client-chk" value="${c.id}" data-name="${(c.full_name||'').replace(/"/g,'&quot;')}" onchange="updateBulkTransferBtn()"></td>`:'';
     const offId = window._clientOffMap?.[c.id];
@@ -2405,7 +2408,7 @@ function renderClientRows(clients){
       <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${c.address||''}">${c.address||'-'}</td>
       <td style="white-space:nowrap">${c.created_at?c.created_at.slice(0,10):'-'}</td>
       <td><span class="badge badge-green">Active</span></td>
-      <td><button class="btn btn-outline btn-sm" onclick="viewClient('${c.id}')">View</button> ${isAdmin?`<button class="btn btn-outline btn-sm" onclick="editClient('${c.id}')">Edit</button> `:''}${transferBtn}</td>
+      <td><button class="btn btn-outline btn-sm" onclick="viewClient('${c.id}')">View</button> ${isAdmin||canCorrectRegistration?`<button class="btn btn-outline btn-sm" onclick="editClient('${c.id}')">Edit</button> `:''}${transferBtn}</td>
     </tr>`}).join('');
 }
 
@@ -2728,7 +2731,11 @@ async function viewClient(id){
       </tbody></table></div>
       <div class="modal-actions">
         ${!hasActiveUnpaid?`<button class="btn btn-primary" onclick="closeModal();openNewApplication('${c.id}')">New Loan</button>`:''}
-        ${hasRole('admin','branch_manager')?`<button class="btn btn-outline" onclick="editClient('${c.id}')">✏️ Edit Client</button>`:''}
+        ${hasRole('admin','branch_manager')||
+          (isNyiloraOfficerOnly() && c.created_by===currentUser.id &&
+            c.loan_officer_id===currentUser.id && c.business_id===currentUser.business_id &&
+            c.branch_id===currentUser.branch_id && !(cLoans||[]).length)?
+          `<button class="btn btn-outline" onclick="editClient('${c.id}')">✏️ Edit Client</button>`:''}
         <button class="btn btn-outline" onclick="closeModal()">Close</button>
       </div>
     `,true);
@@ -2736,11 +2743,27 @@ async function viewClient(id){
 }
 
 async function editClient(id){
-  if(!hasRole('admin','branch_manager')) return toast('Admin/Manager access required','warning');
-  const{data:c}=await sb('loan_clients').select('*').eq('id',id).single();
+  if(!hasRole('admin','branch_manager','loan_officer')) return toast('Staff access required','warning');
+  const{data:c,error:clientError}=await sb('loan_clients').select('*')
+    .eq('id',id).eq('business_id',currentUser.business_id).single();
+  if(clientError)return toast(clientError.message,'error');
   if(!c)return toast('Client not found','error');
+  if(isNyiloraOfficerOnly()){
+    if(c.created_by!==currentUser.id||c.loan_officer_id!==currentUser.id||
+       c.branch_id!==currentUser.branch_id)
+      return toast('You may correct only a client you registered in your portfolio','warning');
+    const[{count:applications,error:appError},{count:loans,error:loanError}]=await Promise.all([
+      sb('loan_applications').select('id',{count:'exact',head:true})
+        .eq('business_id',currentUser.business_id).eq('client_id',id),
+      sb('loans').select('id',{count:'exact',head:true})
+        .eq('business_id',currentUser.business_id).eq('client_id',id)
+    ]);
+    if(appError||loanError)return toast((appError||loanError).message,'error');
+    if(applications||loans)return toast('An application or loan exists. Ask a manager to correct this client','warning');
+  }
   openModal(`
     <h2>Edit Client</h2>
+    ${isNyiloraOfficerOnly()?'<p style="font-size:12px;color:var(--text-secondary)">Correct this registration before creating an application. Changes are recorded for review.</p>':''}
     <div class="form-row">
       <div class="form-group"><label>Full Name</label><input class="input" id="ecName" value="${(c.full_name||'').replace(/"/g,'&quot;')}"></div>
       <div class="form-group"><label>National ID No</label><input class="input" id="ecIdNo" value="${(c.id_number||'').replace(/"/g,'&quot;')}"></div>
@@ -2775,6 +2798,7 @@ async function editClient(id){
       <div class="form-group"><label>Guarantor Phone</label><input class="input" id="ecNokPhone" value="${(c.guarantor_phone||c.next_of_kin_phone||'').replace(/"/g,'&quot;')}"></div>
     </div>
     <div class="form-group"><label>Guarantor National ID No</label><input class="input" id="ecGuarantorIdNo" value="${(c.guarantor_id_number||'').replace(/"/g,'&quot;')}"></div>
+    <div class="form-group"><label>Guarantor Relationship</label><input class="input" id="ecNokRelation" value="${(c.next_of_kin_relation||'').replace(/"/g,'&quot;')}"></div>
     <div class="modal-actions">
       ${hasRole('admin')?`<button class="btn btn-danger" style="margin-right:auto" onclick="deleteClient('${c.id}')">Delete Client</button>`:''}
       <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
@@ -2798,22 +2822,35 @@ async function updateClient(id){
     else if(/^[17]\d{8}$/.test(phone)) normPhone='0'+phone;
     // Check for duplicate ID/phone excluding this client
     if(idNo){
-      const{data:dup}=await sb('loan_clients').select('id').eq('business_id',currentUser?.business_id).eq('id_number',idNo).neq('id',id).limit(1);
+      const{data:dup,error:duplicateError}=await sb('loan_clients').select('id').eq('business_id',currentUser?.business_id).eq('id_number',idNo).neq('id',id).limit(1);
+      if(duplicateError)throw duplicateError;
       if(dup&&dup.length){
         if(btn){btn.disabled=false;btn.textContent='Update';}
         return toast('Another client already has this ID number','error');
       }
     }
-    const upd={full_name:($('#ecName').value||'').trim(),id_number:idNo||null,phone:normPhone||null,alternative_phone:($('#ecAltPhone')?.value||'').trim()||null,email:($('#ecEmail')?.value||'').trim()||null,gender:$('#ecGender')?.value||null,occupation:($('#ecOccupation')?.value||'').trim()||null,monthly_income:Number($('#ecIncome')?.value)||null,address:($('#ecAddress')?.value||'').trim()||null,dob:$('#ecDob')?.value||null,next_of_kin_name:($('#ecNokName')?.value||'').trim()||null,next_of_kin_phone:($('#ecNokPhone')?.value||'').trim()||null,guarantor_name:($('#ecNokName')?.value||'').trim()||null,guarantor_phone:($('#ecNokPhone')?.value||'').trim()||null,guarantor_id_number:guarantorId||null,next_of_kin_relation:($('#ecNokRelation')?.value||'').trim()||null};
+    if(!($('#ecName').value||'').trim()||!idNo||!normPhone)return toast('Name, ID and phone are required','warning');
+    const upd={full_name:($('#ecName').value||'').trim(),id_number:idNo,phone:normPhone,alternative_phone:($('#ecAltPhone')?.value||'').trim()||null,email:($('#ecEmail')?.value||'').trim()||null,gender:$('#ecGender')?.value||null,occupation:($('#ecOccupation')?.value||'').trim()||null,monthly_income:Number($('#ecIncome')?.value)||0,address:($('#ecAddress')?.value||'').trim()||null,dob:$('#ecDob')?.value||null,next_of_kin_name:($('#ecNokName')?.value||'').trim()||null,next_of_kin_phone:($('#ecNokPhone')?.value||'').trim()||null,guarantor_name:($('#ecNokName')?.value||'').trim()||null,guarantor_phone:($('#ecNokPhone')?.value||'').trim()||null,guarantor_id_number:guarantorId||null,next_of_kin_relation:($('#ecNokRelation')?.value||'').trim()||null};
+    if(isNyiloraOfficerOnly()){
+      const{error}=await supabaseClient.rpc('nyilora_correct_new_client',{
+        p_client_id:id,p_changes:upd
+      });
+      if(error)throw error;
+      toast('Registration corrected','success');closeModal();
+      cachedData.clients=null;renderClients();
+      return;
+    }
     // Remove undefined/null keys that might cause schema errors
     Object.keys(upd).forEach(k=>{if(upd[k]===null||upd[k]===undefined)delete upd[k];});
-    const{error}=await sb('loan_clients').update(upd).eq('id',id);
+    const{error}=await sb('loan_clients').update(upd)
+      .eq('id',id).eq('business_id',currentUser.business_id);
     if(error)throw error;
     await audit('client_updated','loan_clients',id,null,upd);
     toast('Client updated','success');closeModal();renderClients();
   }catch(e){
-    if(btn){ btn.disabled=false; btn.textContent='Update'; }
     toast(e.message,'error');
+  }finally{
+    if(btn){ btn.disabled=false; btn.textContent='Update'; }
   }
 }
 
