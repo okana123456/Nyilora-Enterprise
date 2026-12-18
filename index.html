@@ -3317,6 +3317,7 @@ async function viewApplication(id){
 }
 
 async function approveApp(id){
+  if(!hasRole('admin','branch_manager'))return toast('Manager approval required','warning');
   if(!await confirm_('Approve this application?'))return;
   try{
     const{data:approved,error}=await sb('loan_applications')
@@ -3334,6 +3335,7 @@ async function approveApp(id){
 }
 
 async function rejectApp(id){
+  if(!hasRole('admin','branch_manager'))return toast('Manager approval required','warning');
   const reason=prompt('Reason for rejection:');
   if(!reason)return;
   try{
@@ -3415,6 +3417,7 @@ async function openDisburseModal(appId){
 }
 
 async function confirmDisburse(appId,clientId,termWeeks){
+  if(!hasRole('admin','branch_manager'))return toast('Manager disbursement access required','warning');
   const btn = document.getElementById('btnConfirmDisburse');
   if(btn) { btn.disabled = true; btn.textContent = 'Processing...'; }
   try{
@@ -3768,6 +3771,7 @@ function showLoanTab(tab,el){
 }
 
 async function openEditLoanModal(id){
+  if(!hasRole('admin','branch_manager'))return toast('Manager loan edit access required','warning');
   const{data:loan}=await sb('loans').select('*,loan_clients:loan_clients!loans_client_id_fkey(full_name)').eq('id',id).single();
   if(!loan)return;
   openModal(`
@@ -3820,6 +3824,7 @@ async function restructureLoan(id){
 }
 
 async function saveEditLoan(id){
+  if(!hasRole('admin','branch_manager'))return toast('Manager loan edit access required','warning');
   const balance=Number($('#elBalance')?.value||0);
   const maturity=$('#elMaturity')?.value;
   const disbDate=$('#elDisbDate')?.value;
