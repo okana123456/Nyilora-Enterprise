@@ -8019,7 +8019,7 @@ async function renderSettings(){
         <div class="form-group"><label>Default Disbursement Method</label><select class="select" id="setDisbMethod"><option value="cash" ${settings.disbursement_method==='cash'?'selected':''}>Cash (Manual)</option><option value="mpesa" ${(!settings.disbursement_method||settings.disbursement_method==='mpesa')?'selected':''}>M-Pesa</option><option value="bank_transfer" ${settings.disbursement_method==='bank_transfer'?'selected':''}>Bank Transfer</option></select></div>
         <div style="background:rgba(239,68,68,0.07);border:1px solid rgba(239,68,68,0.2);border-radius:8px;padding:12px;margin-top:8px">
           <strong style="font-size:13px;color:var(--accent-red)">Rollover Penalty Policy</strong>
-          <p style="font-size:12px;color:var(--text-secondary);margin-top:4px">After loan maturity date, a <strong>2-day grace period</strong> applies. Thereafter, a <strong>15% rollover penalty</strong> is charged on the outstanding balance. This is calculated automatically each day the system is accessed.</p>
+          <p style="font-size:12px;color:var(--text-secondary);margin-top:4px">After loan maturity, the saved grace period applies before a rollover. The rollover penalty uses the saved rate and is calculated when the system is accessed. A product-specific grace period may override the company default.</p>
         </div>
       </div>
       <div class="card" style="max-width:700px;margin-bottom:16px">
