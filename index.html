@@ -7090,7 +7090,8 @@ async function checkSmsWalletAlert(){
 
 function smsStatusBadge(status){
   const colours={sent:'badge-green',queued:'badge-blue',sending:'badge-blue',failed:'badge-red',delivery_unknown:'badge-yellow',blocked_no_credit:'badge-yellow'};
-  return `<span class="badge ${colours[status]||'badge-gray'}">${escapeHtml(String(status||'').replace(/_/g,' '))}</span>`;
+  const label=status==='sent'?'Provider accepted':String(status||'').replace(/_/g,' ');
+  return `<span class="badge ${colours[status]||'badge-gray'}">${escapeHtml(label)}</span>`;
 }
 
 function smsDateRange(filterState){
@@ -7234,7 +7235,7 @@ async function renderSmsCenter(page=1){
       </details>
       <div class="card" style="margin-bottom:18px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
-          <h3 style="font-size:14px;margin:0">SMS activity</h3>
+          <div><h3 style="font-size:14px;margin:0">SMS activity</h3><p style="font-size:12px;color:var(--text-secondary);margin:4px 0 0">Provider accepted means TalkSasa received the message. Check TalkSasa delivery reports if a client did not receive it.</p></div>
           ${getDateFilterHtml('sms')}
         </div>
         <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Client</th><th>Phone</th><th>Message</th><th>Credits</th><th>Status</th><th>Details</th></tr></thead><tbody>

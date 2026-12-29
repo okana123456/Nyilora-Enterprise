@@ -70,6 +70,18 @@ async function sendRepaymentSms(supabaseUrl: string, serviceKey: string, repayme
   }
 }
 
+async function sendSmsWithoutHoldingPaymentAck(
+  supabaseUrl: string, serviceKey: string, repaymentId: string | null | undefined,
+) {
+  if (!repaymentId) return;
+  const task = sendRepaymentSms(supabaseUrl, serviceKey, repaymentId);
+  const runtime = (globalThis as typeof globalThis & {
+    EdgeRuntime?: { waitUntil: (promise: Promise<unknown>) => void };
+  }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+  else await task;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -393,7 +405,7 @@ serve(async (req) => {
             })
             .eq("id", queueId);
         }
-        await sendRepaymentSms(supabaseUrl, supabaseKey, feeResult?.repayment_id);
+        await sendSmsWithoutHoldingPaymentAck(supabaseUrl, supabaseKey, feeResult?.repayment_id);
         return accepted;
       }
 
@@ -550,7 +562,7 @@ serve(async (req) => {
         .eq("id", queueId);
     }
 
-    await sendRepaymentSms(supabaseUrl, supabaseKey, repayment.id);
+    await sendSmsWithoutHoldingPaymentAck(supabaseUrl, supabaseKey, repayment.id);
 
     return accepted;
   } catch (error) {
