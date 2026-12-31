@@ -6426,7 +6426,7 @@ function openSuspenseFeeModal(entryId,entryType,amount,ref){
   openModal(`
     <h2>Match Suspense Payment to Fees</h2>
     <p style="margin-bottom:12px">Reference <strong>${escapeHtml(ref||'')}</strong> · KES <strong>${fmtMoney(amount)}</strong></p>
-    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">Fees can be paid in parts. Choose the client, then apply this payment to the open registration and processing fees. The remaining fee balance stays open; the loan balance does not change.</p>
+    <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">Fees can be paid in parts. Search for the client receiving the fee credit, even if someone else paid using a different ID number. Check the receipt and client before confirming. The loan balance does not change.</p>
     <div class="form-group"><label>Find client by name, phone or ID number</label>
       <input class="input" id="suspFeeClientSearch" placeholder="Type at least 2 characters" oninput="searchSuspenseFeeClients(this.value)">
       <select class="select" id="suspFeeClient" size="5" style="height:115px;margin-top:6px" onchange="loadSuspenseFeeCharges(this.value)"></select>
@@ -6444,17 +6444,22 @@ async function searchSuspenseFeeClients(raw){
   const q=(raw||'').trim().replace(/[^a-zA-Z0-9\s-]/g,'');
   const sel=document.getElementById('suspFeeClient');
   if(!sel)return;
-  if(q.length<2){sel.innerHTML='';return;}
+  suspenseFeeState.clientId=null;
+  suspenseFeeState.charges=[];
+  sel.innerHTML='';
+  const area=document.getElementById('suspFeeCharges');
+  if(q.length<2){if(area)area.textContent='Type at least two characters of the client’s name, phone or ID.';previewSuspenseFeeMatch();return;}
+  if(area)area.textContent='Searching clients...';
   const{data,error}=await sb('loan_clients').select('id,full_name,phone,id_number')
     .eq('business_id',currentUser.business_id)
     .or(`full_name.ilike.%${q}%,phone.ilike.%${q}%,id_number.ilike.%${q}%`)
     .order('full_name').limit(30);
   if(seq!==suspenseFeeSearchSequence||!document.getElementById('suspFeeClient'))return;
-  if(error){toast(error.message,'error');return;}
+  if(error){if(area)area.textContent=`Client search failed: ${error.message}`;toast(error.message,'error');return;}
   sel.innerHTML=(data||[]).map(c=>`<option value="${c.id}">${escapeHtml(c.full_name||'?')} · ${escapeHtml(c.phone||'')} · ID ${escapeHtml(c.id_number||'')}</option>`).join('');
-  if(!data?.length)sel.innerHTML='<option disabled>No matching clients</option>';
-  document.getElementById('suspFeeCharges').textContent='Select the correct client to see their open fees.';
-  suspenseFeeState.charges=[];
+  if(!data?.length){sel.innerHTML='<option disabled>No matching clients</option>';if(area)area.textContent='No client found. Search using the beneficiary’s name or saved ID, not the payer’s ID.';}
+  else if(data.length===1){sel.value=data[0].id;await loadSuspenseFeeCharges(data[0].id);}
+  else if(area)area.textContent='Select the correct client to see their open fees.';
   previewSuspenseFeeMatch();
 }
 
